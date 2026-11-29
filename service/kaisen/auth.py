@@ -117,7 +117,6 @@ def ensure_setup_code() -> str | None:
         else:
             code = crypto.decrypt(row.value)
     log.warning("KAISEN SETUP CODE: %s  (open /setup, enter this code and choose a password)", code)
-    print(f"KAISEN SETUP CODE: {code}", flush=True)
     return code
 
 

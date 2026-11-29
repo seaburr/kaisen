@@ -9,7 +9,7 @@ This is a kit of files to copy. Repository: github.com/seaburr/kaisen.
 > **Status (2026-10-30):** Kaisen the *product* (build an app from a brief, deploy it to PicoPaaS) now lives inside
 > PicoPaaS as a Preview feature (seaburr/picopaas, `app/kaisen/`). The `service/` and `runtime/` folders here are the
 > retired standalone version, kept as history. Operations guide for both repos: `picopaas/docs/KAISEN_OPS.md`.
-> Claude Code context for this repo: `CLAUDE.md`.
+> Claude Code context for this repo: `CLAUDE.md`. Log format shared by Kaisen and PicoPaaS: `docs/LOGGING.md`.
 
 ## Tree
 ```

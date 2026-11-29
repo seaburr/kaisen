@@ -2,13 +2,15 @@
 
 Env: KAISEN_BUNDLE_URL, KAISEN_BUNDLE_SHA256. Downloads the bundle, verifies it, safely extracts it to
 /home/app/src, reads kaisen.json, installs dependencies and starts the app on $PORT (8080).
-Every phase logs a line prefixed [kaisen-runtime]; any failure exits non-zero.
+Every phase logs a line in the shared log format (logger kaisen-runtime; docs/LOGGING.md); any failure exits non-zero.
 """
 import functools
 import hashlib
 import http.server
 import json
+import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,7 +18,6 @@ import tarfile
 import time
 import urllib.request
 
-PREFIX = "[kaisen-runtime]"
 HOME = os.environ.get("HOME", "/home/app")
 SRC = os.path.join(HOME, "src")
 RUNTIMES = ("static", "python", "node")
@@ -28,8 +29,69 @@ class BootError(Exception):
     pass
 
 
-def log(msg: str) -> None:
-    print(f"{PREFIX} {msg}", flush=True)
+# Log format: a copy of the standard in docs/LOGGING.md (canonical: PicoPaaS app/logging_setup.py; service/kaisen/logging_setup.py
+# has the same FORMAT, kept identical by service/tests/test_logging_setup.py). This file ships alone in the runtime image, so
+# it cannot import the service. Lines go to stdout. Never log the bundle URL or token.
+FORMAT = "%(asctime)s %(levelname)-7s %(name)s [%(threadName)s] %(filename)s:%(lineno)d %(funcName)s() %(message)s"
+ACCESS_FORMAT = '%(asctime)s %(levelname)-7s access %(client_addr)s "%(request_line)s" %(status_code)s'
+_QUERY_SECRETS = re.compile(r"(?i)([?&][^=&\s]*(?:token|key|secret|password|code|sig)[^=&\s]*=)[^&\s]*")
+LOG_SCRUB_MAX = 4096  # K176: the query regex is quadratic on hostile input; scrub (and log) at most this many chars
+_BUNDLE_PATH = re.compile(r"(/bundles/)[^/\s?]+?(?=\.tar\.gz|[/\s?]|$)")
+
+
+class UTCFormatter(logging.Formatter):
+    converter = time.gmtime
+    default_time_format = "%Y-%m-%dT%H:%M:%S"
+    default_msec_format = "%s.%03dZ"
+
+
+class _StdoutHandler(logging.StreamHandler):
+    """Looks sys.stdout up on every record (a redirect or a test capture is honoured) and flushes each line."""
+
+    def __init__(self):
+        super().__init__()
+
+    @property
+    def stream(self):
+        return sys.stdout
+
+    @stream.setter
+    def stream(self, value):  # StreamHandler.__init__ assigns it; the property ignores it
+        pass
+
+
+def _make_logger(name: str, fmt: str) -> logging.Logger:
+    lg = logging.getLogger(name)
+    lg.setLevel(logging.INFO)
+    lg.propagate = False
+    if not lg.handlers:
+        h = _StdoutHandler()
+        h.setFormatter(UTCFormatter(fmt))
+        lg.addHandler(h)
+    return lg
+
+
+LOG = _make_logger("kaisen-runtime", FORMAT)
+ACCESS_LOG = _make_logger("access", ACCESS_FORMAT)
+
+
+def scrub(msg: str) -> str:
+    msg = _BUNDLE_PATH.sub(r"\1<redacted>", _QUERY_SECRETS.sub(r"\1<redacted>", str(msg)[:LOG_SCRUB_MAX]))
+    url = os.environ.get("KAISEN_BUNDLE_URL", "")
+    return msg.replace(url, "<redacted>") if len(url) >= 8 else msg
+
+
+def log(msg: str, level: int = logging.INFO) -> None:
+    LOG.log(level, "%s", scrub(msg), stacklevel=2)  # file:line function() name the caller of log()
+
+
+class StaticHandler(http.server.SimpleHTTPRequestHandler):
+    def log_request(self, code="-", size="-"):
+        ACCESS_LOG.info("", extra={"client_addr": self.address_string(), "status_code": code,
+                                   "request_line": _QUERY_SECRETS.sub(r"\1<redacted>", self.requestline[:LOG_SCRUB_MAX])})
+
+    def log_message(self, format, *args):
+        LOG.warning("%s %s", self.address_string(), format % args)
 
 
 def parse_manifest(text: str | None) -> dict:
@@ -132,7 +194,7 @@ def download(url: str, dest: str, attempts: int = 5, sleep=time.sleep) -> None:
         except BootError:
             raise
         except Exception as e:  # network errors, HTTP errors
-            log(f"download attempt {n}/{attempts} failed: {type(e).__name__}: {e}")
+            log(f"download attempt {n}/{attempts} failed: {type(e).__name__}: {e}", logging.WARNING)
             if n == attempts:
                 raise BootError("could not download the bundle (is KAISEN_BUNDLE_URL reachable from this app?)")
             sleep(delay)
@@ -153,7 +215,7 @@ def serve_static(root: str, port: int) -> None:
     if not os.path.isdir(directory):
         directory = root
     log(f"serving static files from {directory} on 0.0.0.0:{port}")
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
+    handler = functools.partial(StaticHandler, directory=directory)
     http.server.ThreadingHTTPServer(("0.0.0.0", port), handler).serve_forever()
 
 
@@ -210,8 +272,8 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except BootError as e:
-        log(f"FAILED: {e}")
+        log(f"FAILED: {e}", logging.ERROR)
         sys.exit(1)
     except Exception as e:
-        log(f"FAILED: unexpected {type(e).__name__}: {e}")
+        log(f"FAILED: unexpected {type(e).__name__}: {e}", logging.ERROR)
         sys.exit(1)

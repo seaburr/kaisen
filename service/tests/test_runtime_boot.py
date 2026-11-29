@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import io
+import re
 import tarfile
 from pathlib import Path
 
@@ -85,7 +86,7 @@ def test_download_retries_then_fails(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(boot.urllib.request, "urlopen", fail)
     with pytest.raises(boot.BootError, match="could not download"):
         boot.download("http://x/y", str(tmp_path / "o"), attempts=3, sleep=lambda n: None)
-    assert len(calls) == 3 and "[kaisen-runtime] download attempt 3/3 failed" in capsys.readouterr().out
+    assert len(calls) == 3 and "kaisen-runtime [MainThread] boot.py:" in (o := capsys.readouterr().out) and "download attempt 3/3 failed" in o
 
 
 class _Resp:
@@ -230,3 +231,18 @@ def test_main_node_npm_install(tmp_path, monkeypatch):
     monkeypatch.setattr(boot.os, "execvpe", lambda f, a, e: execs.append(a))
     boot.main()
     assert cmds == [["npm", "install", "--omit=dev"]] and execs[0][2] == "npm start"
+
+
+def test_boot_log_format_matches_the_service_standard():
+    # runtime/boot.py ships alone in its image, so it carries a copy of the formats; they must not drift (docs/LOGGING.md).
+    from kaisen import logging_setup
+    assert boot.FORMAT == logging_setup.FORMAT and boot.ACCESS_FORMAT == logging_setup.ACCESS_FORMAT
+
+
+def test_boot_log_line_shape_and_bundle_token_scrub(capsys, monkeypatch):
+    monkeypatch.setenv("KAISEN_BUNDLE_URL", "http://x/bundles/not-the-bundle-token-0123456789abcdef.tar.gz")
+    boot.log("fetching http://x/bundles/not-the-bundle-token-0123456789abcdef.tar.gz?token=not-a-token")
+    out = capsys.readouterr().out
+    assert re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z INFO    kaisen-runtime \[\w+\] test_runtime_boot\.py:\d+ "
+                    r"test_boot_log_line_shape_and_bundle_token_scrub\(\) fetching ", out), out
+    assert "not-the-bundle-token" not in out and "not-a-token" not in out
