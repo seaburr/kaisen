@@ -61,3 +61,11 @@ Decided against (for now):
   feature batch has been catching issues.
 - Dependabot auto-merge: conflicts with the single-committer rule. Dependabot opens PRs weekly (this repo and
   PicoPaaS); dependabot-steward and scm-security merge them.
+
+## License
+Kaisen is source available under the [Business Source License 1.1](LICENSE), like PicoPaaS. You can use it for yourself or in your
+organization, for profit or not. You can't offer it to others as a hosted or managed service. Projects you build with it are yours. Each
+version becomes available under the Apache License 2.0 four years after it's published.
+
+The files you copy into your own projects are under the MIT license: [agents](agents/LICENSE), [process](process/LICENSE) and
+[templates](templates/LICENSE).
